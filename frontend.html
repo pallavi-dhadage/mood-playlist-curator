@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mood Playlist Curator</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .header {
+            text-align: center;
+            color: white;
+            margin-bottom: 30px;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+        }
+
+        .subtitle {
+            font-size: 1.1rem;
+            opacity: 0.9;
+        }
+
+        .content {
+            display: grid;
+            grid-template-columns: 1fr 2fr;
+            gap: 30px;
+        }
+
+        .webcam-section {
+            background: rgba(255,255,255,0.1);
+            border-radius: 15px;
+            padding: 20px;
+            text-align: center;
+        }
+
+        .webcam-wrapper {
+            position: relative;
+            border-radius: 15px;
+            overflow: hidden;
+            margin-bottom: 15px;
+        }
+
+        video, #video {
+            width: 100%;
+            border-radius: 15px;
+            background: #000;
+        }
+
+        .emotion-badge {
+            display: inline-block;
+            padding: 10px 20px;
+            border-radius: 25px;
+            color: white;
+            font-weight: bold;
+            margin: 15px 0;
+        }
+
+        button {
+            padding: 12px 30px;
+            font-size: 1.1rem;
+            font-weight: bold;
+            border: none;
+            border-radius: 25px;
+            background-color: #1DB954;
+            color: white;
+            cursor: pointer;
+            transition: transform 0.2s;
+            margin: 10px;
+        }
+
+        button:hover {
+            transform: scale(1.05);
+            opacity: 0.9;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .playlist-section {
+            background: rgba(255,255,255,0.95);
+            border-radius: 15px;
+            padding: 20px;
+            max-height: 600px;
+            overflow-y: auto;
+        }
+
+        .track-card {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            padding: 10px;
+            margin: 10px 0;
+            background: #f5f5f5;
+            border-radius: 10px;
+            transition: transform 0.2s;
+        }
+
+        .track-card:hover {
+            transform: translateX(5px);
+        }
+
+        .track-number {
+            font-size: 1.2rem;
+            font-weight: bold;
+            color: #1DB954;
+            width: 40px;
+        }
+
+        .track-info {
+            flex: 1;
+        }
+
+        .track-name {
+            font-weight: bold;
+            color: #333;
+        }
+
+        .track-artist {
+            font-size: 0.9rem;
+            color: #666;
+        }
+
+        .listen-btn {
+            padding: 8px 15px;
+            background-color: #1DB954;
+            color: white;
+            text-decoration: none;
+            border-radius: 20px;
+            font-size: 0.9rem;
+        }
+
+        .login-container {
+            max-width: 500px;
+            margin: 100px auto;
+            padding: 40px;
+            background: white;
+            border-radius: 20px;
+            text-align: center;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+        }
+
+        .loading {
+            text-align: center;
+            color: white;
+            margin-top: 20px;
+        }
+
+        @media (max-width: 768px) {
+            .content {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container" id="app">
+        <div class="header">
+            <h1>🎵 Mood Playlist Curator</h1>
+            <p class="subtitle">Music that matches your emotion</p>
+        </div>
+        <div id="content"></div>
+    </div>
+
+    <script>
+        let accessToken = null;
+        let currentMood = null;
+        let videoStream = null;
+
+        // Check authentication on load
+        window.onload = () => {
+            const urlParams = new URLSearchParams(window.location.search);
+            if (urlParams.get('auth_success') === 'true') {
+                checkAuthStatus();
+            } else {
+                showLogin();
+            }
+        };
+
+        async function checkAuthStatus() {
+            try {
+                const response = await fetch('http://127.0.0.1:8889/me');
+                if (response.ok) {
+                    const user = await response.json();
+                    showMainApp(user);
+                } else {
+                    showLogin();
+                }
+            } catch (err) {
+                showLogin();
+            }
+        }
+
+        function showLogin() {
+            document.getElementById('content').innerHTML = `
+                <div class="login-container">
+                    <h2>Connect to Spotify</h2>
+                    <p>To generate personalized playlists, please connect your Spotify account.</p>
+                    <button onclick="loginToSpotify()">Connect with Spotify</button>
+                </div>
+            `;
+        }
+
+        function loginToSpotify() {
+            window.location.href = 'http://127.0.0.1:8889/login';
+        }
+
+        async function showMainApp(user) {
+            document.getElementById('content').innerHTML = `
+                <div class="content">
+                    <div class="webcam-section">
+                        <div class="webcam-wrapper">
+                            <video id="video" autoplay playsinline style="width:100%"></video>
+                        </div>
+                        <div id="emotionDisplay"></div>
+                        <button onclick="detectAndGenerate()">Detect Mood & Generate Playlist</button>
+                        <div id="loading" class="loading" style="display:none">Analyzing your emotion...</div>
+                    </div>
+                    <div class="playlist-section" id="playlist">
+                        <h3>Welcome, ${user.display_name}!</h3>
+                        <p>Click the button above to detect your mood and get a playlist.</p>
+                    </div>
+                </div>
+            `;
+            
+            // Start webcam
+            startWebcam();
+        }
+
+        async function startWebcam() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                videoStream = stream;
+                const video = document.getElementById('video');
+                if (video) {
+                    video.srcObject = stream;
+                }
+            } catch (err) {
+                console.error('Webcam error:', err);
+                document.getElementById('emotionDisplay').innerHTML = '<p style="color:red">Please allow webcam access</p>';
+            }
+        }
+
+        async function detectAndGenerate() {
+            const loading = document.getElementById('loading');
+            const emotionDisplay = document.getElementById('emotionDisplay');
+            
+            loading.style.display = 'block';
+            emotionDisplay.innerHTML = '';
+            
+            // Simulate emotion detection (since face-api.js requires installation)
+            // For now, let's use a random emotion or ask user
+            const emotions = ['happy', 'sad', 'angry', 'neutral', 'surprised'];
+            const randomEmotion = emotions[Math.floor(Math.random() * emotions.length)];
+            currentMood = randomEmotion;
+            
+            emotionDisplay.innerHTML = `
+                <div class="emotion-badge" style="background-color: ${getEmotionColor(randomEmotion)}">
+                    Detected: ${randomEmotion.toUpperCase()} ${getEmotionIcon(randomEmotion)}
+                </div>
+            `;
+            
+            // Generate playlist from backend
+            try {
+                const response = await fetch('http://127.0.0.1:8889/generate-playlist', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mood: randomEmotion })
+                });
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    displayPlaylist(data);
+                } else {
+                    throw new Error('Failed to generate playlist');
+                }
+            } catch (err) {
+                document.getElementById('playlist').innerHTML = `
+                    <h3>Error</h3>
+                    <p>Failed to generate playlist. Make sure you're logged in to Spotify.</p>
+                    <button onclick="loginToSpotify()">Reconnect to Spotify</button>
+                `;
+            } finally {
+                loading.style.display = 'none';
+            }
+        }
+
+        function displayPlaylist(data) {
+            const playlistDiv = document.getElementById('playlist');
+            if (!data.tracks || data.tracks.length === 0) {
+                playlistDiv.innerHTML = '<p>No tracks found. Try again!</p>';
+                return;
+            }
+            
+            let tracksHtml = '<h3>Your Playlist 🎧</h3>';
+            tracksHtml += `<p>${data.message || `Generated ${data.count} songs for ${data.mood} mood`}</p>`;
+            
+            data.tracks.forEach((track, index) => {
+                tracksHtml += `
+                    <div class="track-card">
+                        <div class="track-number">#${index + 1}</div>
+                        <div class="track-info">
+                            <div class="track-name">${track.name}</div>
+                            <div class="track-artist">${track.artist}</div>
+                        </div>
+                        <a href="${track.spotifyUrl}" target="_blank" class="listen-btn">Listen on Spotify</a>
+                    </div>
+                `;
+            });
+            
+            playlistDiv.innerHTML = tracksHtml;
+        }
+
+        function getEmotionColor(emotion) {
+            const colors = {
+                happy: '#FFD700',
+                sad: '#4A90E2',
+                angry: '#FF4444',
+                neutral: '#808080',
+                surprised: '#FF6B35',
+                fearful: '#9370DB',
+                disgusted: '#2E8B57'
+            };
+            return colors[emotion] || '#1DB954';
+        }
+
+        function getEmotionIcon(emotion) {
+            const icons = {
+                happy: '😊',
+                sad: '😢',
+                angry: '😠',
+                neutral: '😐',
+                surprised: '😲',
+                fearful: '😨',
+                disgusted: '😖'
+            };
+            return icons[emotion] || '🎵';
+        }
+    </script>
+</body>
+</html>
